@@ -9,13 +9,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -165,19 +171,8 @@ fun SplitViewScreen(
         val text = dualPrompt.trim()
         if (text.isNotBlank()) {
             clipboard.setText(AnnotatedString(text))
-            var sentCount = 0
-            val w1 = topWebView
-            val w2 = bottomWebView
-            if (w1 != null) {
-                PromptInjector.injectPrompt(w1, text, autoSubmit = true) { ok ->
-                    if (ok) sentCount++
-                }
-            }
-            if (w2 != null) {
-                PromptInjector.injectPrompt(w2, text, autoSubmit = true) { ok ->
-                    if (ok) sentCount++
-                }
-            }
+            topWebView?.let { PromptInjector.injectPrompt(it, text, autoSubmit = true) {} }
+            bottomWebView?.let { PromptInjector.injectPrompt(it, text, autoSubmit = true) {} }
             dualPrompt = ""
             savedBanner = "Sent prompt to both panes (also copied to clipboard)."
         }
@@ -187,19 +182,19 @@ fun SplitViewScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
     ) {
         // Header bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .zIndex(2f)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Back",
@@ -232,7 +227,7 @@ fun SplitViewScreen(
                         else -> 0.5f
                     }
                 },
-                modifier = Modifier.size(38.dp),
+                modifier = Modifier.size(42.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AspectRatio,
@@ -240,7 +235,7 @@ fun SplitViewScreen(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = { showSaveComparisonDialog = true }, modifier = Modifier.size(38.dp)) {
+            IconButton(onClick = { showSaveComparisonDialog = true }, modifier = Modifier.size(42.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.BookmarkAdd,
                     contentDescription = "Save comparison note",
@@ -253,7 +248,7 @@ fun SplitViewScreen(
                     bottomReloadToken++
                 },
                 enabled = proxyReady,
-                modifier = Modifier.size(38.dp),
+                modifier = Modifier.size(42.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Refresh,
@@ -471,7 +466,7 @@ fun SplitViewScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {

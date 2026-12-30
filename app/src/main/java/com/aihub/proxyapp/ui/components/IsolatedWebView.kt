@@ -74,6 +74,15 @@ import java.io.File
 private const val DESKTOP_USER_AGENT =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+private const val SCROLL_ACTIVE_INPUT_INTO_VIEW_JS = """
+    (function(){
+      var el = document.activeElement;
+      if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable)) {
+        try { el.scrollIntoView({ behavior: 'instant', block: 'nearest' }); } catch (_) {}
+      }
+    })();
+"""
+
 private fun detectEmulatedGpuBridge(): Boolean {
     return runCatching {
         File("/dev/fastpipe").exists() ||
@@ -136,6 +145,7 @@ fun IsolatedWebView(
         var lastHandledReloadToken by remember { mutableIntStateOf(reloadToken) }
         var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
         var pendingWebPermissionRequest by remember { mutableStateOf<PermissionRequest?>(null) }
+        var imeLayoutListener by remember { mutableStateOf<View.OnLayoutChangeListener?>(null) }
 
         val fileChooserLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.StartActivityForResult()
@@ -199,7 +209,12 @@ fun IsolatedWebView(
                 pendingWebPermissionRequest = null
                 val currentView = webViewRef
                 webViewRef = null
+                val listener = imeLayoutListener
+                imeLayoutListener = null
                 if (currentView != null) {
+                    if (listener != null) {
+                        currentView.removeOnLayoutChangeListener(listener)
+                    }
                     if (useWarmPool) {
                         WarmWebViewPool.park(account.id, currentView)
                     } else {
@@ -286,6 +301,20 @@ fun IsolatedWebView(
                     if (webView.layerType != targetLayerType) {
                         webView.setLayerType(targetLayerType, null)
                     }
+
+                    // Keep focused text inputs visible when the soft keyboard shrinks the WebView.
+                    imeLayoutListener?.let { webView.removeOnLayoutChangeListener(it) }
+                    val layoutListener = View.OnLayoutChangeListener { view, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                        val oldHeight = oldBottom - oldTop
+                        val newHeight = bottom - top
+                        if (oldHeight > 0 && newHeight in 1 until oldHeight && view.hasFocus()) {
+                            view.post {
+                                (view as? WebView)?.evaluateJavascript(SCROLL_ACTIVE_INPUT_INTO_VIEW_JS, null)
+                            }
+                        }
+                    }
+                    imeLayoutListener = layoutListener
+                    webView.addOnLayoutChangeListener(layoutListener)
 
                     runCatching { webView.removeJavascriptInterface("AiHubDownloadBridge") }
                     webView.addJavascriptInterface(

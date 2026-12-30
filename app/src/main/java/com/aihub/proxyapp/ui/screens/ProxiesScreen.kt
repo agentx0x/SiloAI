@@ -745,7 +745,12 @@ private fun BulkProxyImportDialog(
         onDismissRequest = onDismiss,
         title = { Text("Bulk import proxies") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 OutlinedTextField(
                     value = namePrefix,
                     onValueChange = { namePrefix = it },
