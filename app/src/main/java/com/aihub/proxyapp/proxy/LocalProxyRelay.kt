@@ -5,6 +5,7 @@ import com.aihub.proxyapp.model.ProxyConfig
 import com.aihub.proxyapp.model.ProxyProtocol
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
@@ -109,10 +110,11 @@ class LocalProxyRelay {
         }
 
         val loopback = InetAddress.getByName("127.0.0.1")
-        val server = ServerSocket(0, 64, loopback)
+        val server = ServerSocket(0, 128, loopback)
         serverSocket = server
 
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        @OptIn(ExperimentalCoroutinesApi::class)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(256))
         relayScope = scope
 
         scope.launch {
@@ -200,6 +202,7 @@ class LocalProxyRelay {
     private suspend fun handleClient(clientSocket: Socket) {
         var upstreamSocket: Socket? = null
         try {
+            clientSocket.tcpNoDelay = true
             clientSocket.soTimeout = READ_TIMEOUT_MS
             val clientIn = clientSocket.getInputStream()
             val headerData = readHttpHeaderBlock(clientIn) ?: return
@@ -211,6 +214,7 @@ class LocalProxyRelay {
             if (targetNodes.isEmpty()) {
                 val directSocket = Socket()
                 try {
+                    directSocket.tcpNoDelay = true
                     directSocket.connect(
                         InetSocketAddress(parsedRequest.targetHost, parsedRequest.targetPort),
                         CONNECT_TIMEOUT_MS,
@@ -256,6 +260,7 @@ class LocalProxyRelay {
                 val timeoutMs = if (candidates.size > 1) POOL_FAILOVER_CONNECT_TIMEOUT_MS else CONNECT_TIMEOUT_MS
                 val socketAttempt = Socket()
                 try {
+                    socketAttempt.tcpNoDelay = true
                     socketAttempt.connect(InetSocketAddress(node.host, node.port), timeoutMs)
                     socketAttempt.soTimeout = READ_TIMEOUT_MS
 
@@ -683,13 +688,15 @@ class LocalProxyRelay {
     }
 
     private fun pipeStreams(input: InputStream, output: OutputStream) {
-        val buffer = ByteArray(16 * 1024)
+        val buffer = ByteArray(32 * 1024)
         try {
             while (true) {
                 val read = input.read(buffer)
                 if (read == -1) break
                 output.write(buffer, 0, read)
-                output.flush()
+                if (input.available() == 0) {
+                    output.flush()
+                }
             }
         } catch (_: Throwable) {
             // Stream closed

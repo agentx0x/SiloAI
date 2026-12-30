@@ -98,13 +98,27 @@ private fun detectEmulatedGpuBridge(): Boolean {
 private fun resolveWebViewLayerType(mode: WebViewRenderMode): Int {
     return when (mode) {
         WebViewRenderMode.SOFTWARE -> View.LAYER_TYPE_SOFTWARE
-        WebViewRenderMode.HARDWARE -> View.LAYER_TYPE_HARDWARE
+        // LAYER_TYPE_NONE lets Chromium use Android's native GPU hardware compositor directly.
+        // LAYER_TYPE_HARDWARE forces an offscreen FBO texture re-upload on every invalidation,
+        // causing severe scroll and streaming jank on real devices.
+        WebViewRenderMode.HARDWARE -> View.LAYER_TYPE_NONE
         WebViewRenderMode.AUTO -> if (detectEmulatedGpuBridge()) {
             View.LAYER_TYPE_SOFTWARE
         } else {
-            View.LAYER_TYPE_HARDWARE
+            View.LAYER_TYPE_NONE
         }
     }
+}
+
+private class WebViewSessionHolder {
+    var webView: WebView? = null
+    var defaultMobileUa: String = ""
+    var lastAppliedDesktopMode: Boolean = false
+    var lastHandledReloadToken: Int = 0
+    var pendingFileCallback: ValueCallback<Array<Uri>>? = null
+    var pendingWebPermissionRequest: PermissionRequest? = null
+    var imeLayoutListener: View.OnLayoutChangeListener? = null
+    var pendingScrollIntoViewRunnable: Runnable? = null
 }
 
 private fun applyUserAgent(webView: WebView, desktopMode: Boolean, defaultMobileUa: String) {
@@ -139,19 +153,18 @@ fun IsolatedWebView(
         var progress by remember { mutableIntStateOf(0) }
         var isLoading by remember { mutableStateOf(false) }
         var pageError by remember { mutableStateOf<String?>(null) }
-        var webViewRef by remember { mutableStateOf<WebView?>(null) }
-        var defaultMobileUa by remember { mutableStateOf("") }
-        var lastAppliedDesktopMode by remember { mutableStateOf(desktopMode) }
-        var lastHandledReloadToken by remember { mutableIntStateOf(reloadToken) }
-        var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
-        var pendingWebPermissionRequest by remember { mutableStateOf<PermissionRequest?>(null) }
-        var imeLayoutListener by remember { mutableStateOf<View.OnLayoutChangeListener?>(null) }
+        val holder = remember {
+            WebViewSessionHolder().apply {
+                lastAppliedDesktopMode = desktopMode
+                lastHandledReloadToken = reloadToken
+            }
+        }
 
         val fileChooserLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.StartActivityForResult()
         ) { result ->
-            val callback = pendingFileCallback
-            pendingFileCallback = null
+            val callback = holder.pendingFileCallback
+            holder.pendingFileCallback = null
             if (callback == null) return@rememberLauncherForActivityResult
 
             if (result.resultCode == Activity.RESULT_OK) {
@@ -166,8 +179,8 @@ fun IsolatedWebView(
         val audioPermissionLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestPermission()
         ) { granted ->
-            val req = pendingWebPermissionRequest
-            pendingWebPermissionRequest = null
+            val req = holder.pendingWebPermissionRequest
+            holder.pendingWebPermissionRequest = null
             if (req != null) {
                 if (granted) {
                     val audioResources = req.resources.filter {
@@ -185,33 +198,38 @@ fun IsolatedWebView(
         }
 
         LaunchedEffect(reloadToken) {
-            if (reloadToken != lastHandledReloadToken) {
-                lastHandledReloadToken = reloadToken
+            if (reloadToken != holder.lastHandledReloadToken) {
+                holder.lastHandledReloadToken = reloadToken
                 pageError = null
-                webViewRef?.reload()
+                holder.webView?.reload()
             }
         }
 
         LaunchedEffect(desktopMode) {
-            val view = webViewRef
-            if (view != null && desktopMode != lastAppliedDesktopMode && defaultMobileUa.isNotBlank()) {
-                lastAppliedDesktopMode = desktopMode
-                applyUserAgent(view, desktopMode, defaultMobileUa)
+            val view = holder.webView
+            if (view != null && desktopMode != holder.lastAppliedDesktopMode && holder.defaultMobileUa.isNotBlank()) {
+                holder.lastAppliedDesktopMode = desktopMode
+                applyUserAgent(view, desktopMode, holder.defaultMobileUa)
                 view.reload()
             }
         }
 
         DisposableEffect(account.id, crashRecoveryKey) {
             onDispose {
-                pendingFileCallback?.onReceiveValue(null)
-                pendingFileCallback = null
-                pendingWebPermissionRequest?.deny()
-                pendingWebPermissionRequest = null
-                val currentView = webViewRef
-                webViewRef = null
-                val listener = imeLayoutListener
-                imeLayoutListener = null
+                holder.pendingFileCallback?.onReceiveValue(null)
+                holder.pendingFileCallback = null
+                holder.pendingWebPermissionRequest?.deny()
+                holder.pendingWebPermissionRequest = null
+                val currentView = holder.webView
+                holder.webView = null
+                val listener = holder.imeLayoutListener
+                holder.imeLayoutListener = null
+                val scrollRunnable = holder.pendingScrollIntoViewRunnable
+                holder.pendingScrollIntoViewRunnable = null
                 if (currentView != null) {
+                    if (scrollRunnable != null) {
+                        currentView.removeCallbacks(scrollRunnable)
+                    }
                     if (listener != null) {
                         currentView.removeOnLayoutChangeListener(listener)
                     }
@@ -227,15 +245,17 @@ fun IsolatedWebView(
             }
         }
 
-        Box(
-            modifier = modifier
+        val containerModifier = if (targetLayerType == View.LAYER_TYPE_SOFTWARE) {
+            modifier
                 .fillMaxSize()
-                .clipToBounds(),
-        ) {
+                .clipToBounds()
+        } else {
+            modifier.fillMaxSize()
+        }
+
+        Box(modifier = containerModifier) {
             AndroidView(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clipToBounds(),
+                modifier = Modifier.fillMaxSize(),
                 factory = { context ->
                     val multiProfileSupported = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
 
@@ -251,6 +271,11 @@ fun IsolatedWebView(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                         )
                         setLayerType(targetLayerType, null)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            runCatching {
+                                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                            }
+                        }
 
                         var profileCookieManager: CookieManager? = null
                         if (multiProfileSupported) {
@@ -275,7 +300,7 @@ fun IsolatedWebView(
                             mediaPlaybackRequiresUserGesture = false
                             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                             val cleanMobileUa = userAgentString.replace("; wv", "")
-                            defaultMobileUa = cleanMobileUa
+                            holder.defaultMobileUa = cleanMobileUa
                             userAgentString = if (desktopMode) DESKTOP_USER_AGENT else cleanMobileUa
                             this.textZoom = textZoom.coerceIn(70, 160)
                         }
@@ -288,11 +313,11 @@ fun IsolatedWebView(
                         }
                     }
 
-                    if (defaultMobileUa.isBlank()) {
-                        defaultMobileUa = WebSettings.getDefaultUserAgent(context).replace("; wv", "")
+                    if (holder.defaultMobileUa.isBlank()) {
+                        holder.defaultMobileUa = WebSettings.getDefaultUserAgent(context).replace("; wv", "")
                     }
-                    applyUserAgent(webView, desktopMode, defaultMobileUa)
-                    lastAppliedDesktopMode = desktopMode
+                    applyUserAgent(webView, desktopMode, holder.defaultMobileUa)
+                    holder.lastAppliedDesktopMode = desktopMode
 
                     webView.layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -302,18 +327,25 @@ fun IsolatedWebView(
                         webView.setLayerType(targetLayerType, null)
                     }
 
-                    // Keep focused text inputs visible when the soft keyboard shrinks the WebView.
-                    imeLayoutListener?.let { webView.removeOnLayoutChangeListener(it) }
+                    // Keep focused text inputs visible when the soft keyboard shrinks the WebView,
+                    // debounced so animated IME insets only trigger one JS scroll at settle time.
+                    holder.imeLayoutListener?.let { webView.removeOnLayoutChangeListener(it) }
+                    val scrollRunnable = Runnable {
+                        val active = holder.webView ?: return@Runnable
+                        if (active.hasFocus()) {
+                            active.evaluateJavascript(SCROLL_ACTIVE_INPUT_INTO_VIEW_JS, null)
+                        }
+                    }
+                    holder.pendingScrollIntoViewRunnable = scrollRunnable
                     val layoutListener = View.OnLayoutChangeListener { view, _, top, _, bottom, _, oldTop, _, oldBottom ->
                         val oldHeight = oldBottom - oldTop
                         val newHeight = bottom - top
                         if (oldHeight > 0 && newHeight in 1 until oldHeight && view.hasFocus()) {
-                            view.post {
-                                (view as? WebView)?.evaluateJavascript(SCROLL_ACTIVE_INPUT_INTO_VIEW_JS, null)
-                            }
+                            view.removeCallbacks(scrollRunnable)
+                            view.postDelayed(scrollRunnable, 120L)
                         }
                     }
-                    imeLayoutListener = layoutListener
+                    holder.imeLayoutListener = layoutListener
                     webView.addOnLayoutChangeListener(layoutListener)
 
                     runCatching { webView.removeJavascriptInterface("AiHubDownloadBridge") }
@@ -438,7 +470,7 @@ fun IsolatedWebView(
                             detail: RenderProcessGoneDetail?,
                         ): Boolean {
                             WarmWebViewPool.discard(account.id)
-                            webViewRef = null
+                            holder.webView = null
                             onRendererCrashed()
                             crashRecoveryKey++
                             return true
@@ -497,8 +529,8 @@ fun IsolatedWebView(
                             if (hasAudio) {
                                 request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
                             } else {
-                                pendingWebPermissionRequest?.deny()
-                                pendingWebPermissionRequest = request
+                                holder.pendingWebPermissionRequest?.deny()
+                                holder.pendingWebPermissionRequest = request
                                 audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
                         }
@@ -509,8 +541,8 @@ fun IsolatedWebView(
                             fileChooserParams: FileChooserParams?,
                         ): Boolean {
                             if (filePathCallback == null) return false
-                            pendingFileCallback?.onReceiveValue(null)
-                            pendingFileCallback = filePathCallback
+                            holder.pendingFileCallback?.onReceiveValue(null)
+                            holder.pendingFileCallback = filePathCallback
 
                             val intent = try {
                                 fileChooserParams?.createIntent()?.apply {
@@ -534,14 +566,14 @@ fun IsolatedWebView(
                                 fileChooserLauncher.launch(intent)
                                 true
                             } catch (_: Throwable) {
-                                pendingFileCallback?.onReceiveValue(null)
-                                pendingFileCallback = null
+                                holder.pendingFileCallback?.onReceiveValue(null)
+                                holder.pendingFileCallback = null
                                 false
                             }
                         }
                     }
 
-                    webViewRef = webView
+                    holder.webView = webView
                     onWebViewReady(webView)
                     val loadInitial: () -> Unit = {
                         if (existingWarm == null || webView.url.isNullOrBlank()) {
@@ -574,17 +606,14 @@ fun IsolatedWebView(
                 },
             )
 
-            if (isLoading && progress in 1..99) {
-                LinearProgressIndicator(
-                    progress = { progress / 100f },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .align(Alignment.TopCenter),
-                    color = RoyalBlue,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                )
-            }
+            WebViewProgressBar(
+                isLoadingProvider = { isLoading },
+                progressProvider = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .align(Alignment.TopCenter),
+            )
 
             pageError?.let { errText ->
                 Box(
@@ -618,7 +647,7 @@ fun IsolatedWebView(
                                 onClick = {
                                     pageError = null
                                     isLoading = true
-                                    webViewRef?.loadUrl(account.resolvedUrl)
+                                    holder.webView?.loadUrl(account.resolvedUrl)
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
                                 shape = RoundedCornerShape(12.dp),
@@ -630,6 +659,24 @@ fun IsolatedWebView(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WebViewProgressBar(
+    isLoadingProvider: () -> Boolean,
+    progressProvider: () -> Int,
+    modifier: Modifier = Modifier,
+) {
+    val isLoading = isLoadingProvider()
+    val progress = progressProvider()
+    if (isLoading && progress in 1..99) {
+        LinearProgressIndicator(
+            progress = { progress / 100f },
+            modifier = modifier,
+            color = RoyalBlue,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        )
     }
 }
 
