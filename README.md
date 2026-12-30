@@ -9,14 +9,14 @@
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-0F172A.svg?style=for-the-badge&logo=android&logoColor=C8F338)](app/build.gradle.kts)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-1A3DA8.svg?style=for-the-badge&logo=kotlin&logoColor=white)](build.gradle.kts)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-0F172A.svg?style=for-the-badge&logo=jetpackcompose&logoColor=C8F338)](app/build.gradle.kts)
-[![Release APK](https://img.shields.io/badge/APK-v1.1.0%20(2.2%20MB)-C8F338.svg?style=for-the-badge&labelColor=0F172A)](releases/SiloAI-v1.1.0.apk)
+[![Release APK](https://img.shields.io/badge/APK-v1.1.1%20(2.2%20MB)-C8F338.svg?style=for-the-badge&labelColor=0F172A)](releases/SiloAI-v1.1.1.apk)
 
 <p>
   <strong>Run multiple accounts across Claude, ChatGPT, Gemini, DeepSeek, Grok, Perplexity, Muse, Manus, and custom AI hosts</strong><br/>
   with per-account cookie isolation, built-in HTTP/SOCKS5 proxy routing, dual-send Split View, and broadcast prompting.
 </p>
 
-[Download APK (v1.1.0)](releases/SiloAI-v1.1.0.apk) •
+[Download APK (v1.1.1)](releases/SiloAI-v1.1.1.apk) •
 [UI Showcase](#-ui-showcase) •
 [Architecture](#-architecture) •
 [Build from Source](#-build-from-source) •
