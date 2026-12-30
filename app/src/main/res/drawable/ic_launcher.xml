@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Dark Slate Rounded Background -->
+    <path
+        android:fillColor="#0B1120"
+        android:pathData="M24,6 L84,6 C93.94,6 102,14.06 102,24 L102,84 C102,93.94 93.94,102 84,102 L24,102 C14.06,102 6,93.94 6,84 L6,24 C6,14.06 14.06,6 24,6 Z" />
+
+    <!-- Upper Sculpted Arch -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M28,58 L28,44 C28,29 39,18 54,18 C67,18 77,26 79,38 L28,58 Z" />
+
+    <!-- Lower Mirrored Arch -->
+    <path
+        android:fillColor="#2554E8"
+        android:pathData="M80,50 L80,64 C80,79 69,90 54,90 C41,90 31,82 29,70 L80,50 Z" />
+
+    <!-- Precision Lime Core -->
+    <path
+        android:fillColor="#C8F338"
+        android:pathData="M40,54 L68,43 L68,54 L40,65 Z" />
+</vector>
